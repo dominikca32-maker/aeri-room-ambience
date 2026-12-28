@@ -62,6 +62,10 @@ pub fn log(line: &str) {
 
 /// Everything shown is in German where Windows is, else in English.
 pub fn t(en: PCWSTR, de: PCWSTR) -> PCWSTR {
+    // For English pictures from a German Windows.
+    if std::env::var_os("AERI_ENGLISH").is_some() {
+        return en;
+    }
     // SAFETY: only asks for a number; its lower ten bits are the language, 7 is German.
     if unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3FF == 7 { de } else { en }
 }
