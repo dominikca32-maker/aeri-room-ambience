@@ -53,7 +53,7 @@ WHITE = dict(supported_color_modes=["color_temp", "hs"], color_mode="color_temp"
 ha = {"light.sofa": dict(state="on", attributes=dict(WHITE, friendly_name="Sofa")), "light.shelf": dict(state="off", attributes=dict(WHITE, friendly_name="Shelf")),
       "light.plain": dict(state="on", attributes=dict(supported_color_modes=["brightness"], friendly_name="Plain"))}
 leaf = dict(on={"value": True}, brightness={"value": 80}, colorMode="effect", hue={"value": 0}, sat={"value": 0}, ct={"value": 4000})
-leaf_effect, leaf_written, leaf_open, calls = "Forest", None, False, []
+leaf_effect, leaf_written, leaf_open, calls, called, writes = "Forest", None, False, [], [], []
 class Web(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def answer(self, status, what=None):
@@ -73,7 +73,7 @@ class Home(Web):
     def do_POST(self):
         call = self.body()
         if not self.ok(): return
-        calls.append(call); a = ha[call["entity_id"]]["attributes"]; ha[call["entity_id"]]["state"] = "on"
+        calls.append(call); called.append(time.time()); a = ha[call["entity_id"]]["attributes"]; ha[call["entity_id"]]["state"] = "on"
         if "hs_color" in call: a.update(hs_color=call["hs_color"], color_mode="hs")
         if "color_temp_kelvin" in call: a.update(color_temp_kelvin=call["color_temp_kelvin"], color_mode="color_temp")
         if "brightness_pct" in call: a["brightness"] = round(call["brightness_pct"] * 2.55)
@@ -92,7 +92,7 @@ class Leaf(Web):
         if self.path.endswith("/effects"):
             leaf["colorMode"] = "effect"
             if "select" in body: leaf_effect = body["select"]
-            else: leaf_effect, leaf_written = "*Dynamic*", body["write"]
+            else: leaf_effect, leaf_written = "*Dynamic*", body["write"]; writes.append((time.time(), body["write"]))
         else:
             for key, v in body.items(): leaf[key] = {"value": v["value"]}
             if "hue" in body: leaf["colorMode"], leaf_effect = "hs", "*Solid*"
@@ -143,6 +143,9 @@ def accept():
     con.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 def say(song, playing=True):
     m = json.dumps(dict(id=song, title=song, artist="Test", cover_url=song and "file:///" + os.path.join(work, song + ".png").replace("\\", "/"), playing=playing)).encode()
+    con.sendall(b"\x81" + (bytes([len(m)]) if len(m) < 126 else b"\x7e" + struct.pack(">H", len(m))) + m)
+def mix(a=None, b=None, wait=0, length=0):
+    m = json.dumps(dict(mix=a and {"from": a, "id": b, "title": b, "artist": "Test", "cover_url": "file:///" + os.path.join(work, b + ".png").replace("\\", "/"), "look": "stack", "in": wait, "len": length, "swap": length / 2}), separators=(",", ":")).encode()
     con.sendall(b"\x81" + (bytes([len(m)]) if len(m) < 126 else b"\x7e" + struct.pack(">H", len(m))) + m)
 def picture(hwnd, path):
     from PIL import Image
@@ -198,6 +201,18 @@ try:
     check("gradient: panels left red, right blue", len(first) == 3 and red(first[1]) and blue(first[3]), first)
     time.sleep(2); seen_colours.clear(); time.sleep(14); moved = len(set(seen_colours)); check("the strip wanders", moved > 10, moved)
     say("two", False); time.sleep(0.5); seen_colours.clear(); time.sleep(1.5); check("pause: it stands still", not seen_colours, len(seen_colours))
+
+    def fresh(): calls.clear(); called.clear(); writes.clear(); seen_colours.clear()
+    say("red"); time.sleep(6); fresh(); t0 = time.time(); mix("red", "blue", 3, 8); say("blue"); time.sleep(2.7)
+    check("a mix is announced: they stay red", red(strip[6:9]) and not calls and not writes, (strip[6:9], calls))
+    time.sleep(4.3); mid = strip[6:9]; check("half way: in between", mid[0] > 25 and mid[2] > 25, mid); time.sleep(5.5); check("then blue", blue(strip[6:9]), strip[6:9])
+    check("Home Assistant: once, over the whole mix", len(calls) == 1 and 2.8 < called[0] - t0 < 4.5 and 7 < calls[0]["transition"] <= 8.1, calls)
+    check("Nanoleaf: once slowly there, then the gradient", [w["loop"] for _, w in writes] == [False, True] and int(writes[0][1]["animData"].split()[7]) >= 70 and 6.5 < writes[1][0] - writes[0][0] < 10, [(round(t - t0, 1), w["loop"]) for t, w in writes])
+    most = max(max(abs(a - b) for a, b in zip(x, y)) for x, y in zip(seen_colours, seen_colours[1:])); check("the strip doesn't jump", most <= 12, most)
+    fresh(); mix("blue", "red", 2, 8); time.sleep(1); mix(); time.sleep(2.5); check("called off before it: still blue", blue(strip[6:9]) and not calls, (strip[6:9], calls))
+    mix("blue", "red", 0.3, 12); time.sleep(3); mix(); time.sleep(6); check("called off half way: back to blue", blue(strip[6:9]) and len(calls) == 2, (strip[6:9], len(calls)))
+    fresh(); mix("blue", "red", 0.3, 3); time.sleep(4); mix("red", "blue", 200, 8); say("red"); time.sleep(3); check("the one after it is announced: red stays", red(strip[6:9]) and len(calls) == 1, (strip[6:9], len(calls)))
+    say("blue"); mix(); time.sleep(4); check("skipped on from there", len(calls) == 2 and blue(strip[6:9]), (strip[6:9], len(calls)))
     say("white"); time.sleep(2.5); check("a white cover becomes warm light", strip[6] > 2 * strip[8] and 10 < sofa()["hs_color"][0] < 45, (strip[6:9], sofa()["hs_color"]))
     strip[2] = 0x24; seen_colours.clear(); say("red"); time.sleep(2); check("turned off by hand: left alone", not seen_colours); strip[2] = 0x23
 

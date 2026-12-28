@@ -6,7 +6,7 @@ use std::net::{IpAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use crate::art::Px;
-use crate::colour::spot;
+use crate::colour::{led, spot};
 use crate::lamps::Lamp;
 use crate::net;
 
@@ -19,7 +19,10 @@ pub struct Strip(TcpStream);
 pub struct Drift {
     pub id: String,
     strip: Strip,
-    px: Vec<Px>,
+    /// `None`: it only goes to `colour` and stays there.
+    px: Option<Vec<Px>>,
+    colour: Px,
+    glide: Option<Glide>,
     bright: u8,
     now: [u8; 3],
     pub angle: f32,
@@ -29,9 +32,22 @@ pub struct Drift {
     asked: Instant,
 }
 
+/// On the way to a song's colours while it's mixed in.
+struct Glide {
+    from: [u8; 3],
+    start: Instant,
+    secs: f32,
+}
+
 impl Drift {
-    pub fn new(id: &str, strip: Strip, px: &[Px], bright: u8, now: [u8; 3], angle: f32, moving: bool) -> Self {
-        Self { id: id.to_owned(), strip, px: px.to_vec(), bright, now, angle, moving, last: Instant::now(), asked: Instant::now() }
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(id: &str, strip: Strip, px: Option<Vec<Px>>, colour: Px, over: Option<f32>, bright: u8, now: [u8; 3], angle: f32, moving: bool) -> Self {
+        let glide = over.map(|secs| Glide { from: now, start: Instant::now(), secs });
+        Self { id: id.to_owned(), strip, px, colour, glide, bright, now, angle, moving, last: Instant::now(), asked: Instant::now() }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.moving || self.glide.is_some()
     }
 
     pub fn go(&mut self, on: bool) {
@@ -47,16 +63,25 @@ impl Drift {
                 return Ok(false);
             }
         }
-        self.angle += self.last.elapsed().as_secs_f32() / 48.0 * std::f32::consts::TAU;
+        if self.moving {
+            self.angle += self.last.elapsed().as_secs_f32() / 48.0 * std::f32::consts::TAU;
+        }
         self.last = Instant::now();
-        let to = spot(&self.px, 0.5 + 0.36 * self.angle.cos(), 0.5 + 0.36 * self.angle.sin(), self.bright);
+        let to = self.px.as_ref().map_or_else(|| led(self.colour, self.bright), |px| spot(px, 0.5 + 0.36 * self.angle.cos(), 0.5 + 0.36 * self.angle.sin(), self.bright));
+        let k = self.glide.as_ref().map_or(1.0, |g| (g.start.elapsed().as_secs_f32() / g.secs.max(0.1)).min(1.0));
+        let from = self.glide.as_ref().map_or(to, |g| g.from);
+        let to: [u8; 3] = std::array::from_fn(|c| (from[c] as f32 + (to[c] as f32 - from[c] as f32) * k).round() as u8);
         // At most a little each step: also what takes it there from the song's first colour.
-        let new = std::array::from_fn(|c| (self.now[c] as i32 + (to[c] as i32 - self.now[c] as i32).clamp(-3, 3)) as u8);
+        let most = if self.glide.is_some() { 12 } else { 3 };
+        let new = std::array::from_fn(|c| (self.now[c] as i32 + (to[c] as i32 - self.now[c] as i32).clamp(-most, most)) as u8);
         if new != self.now {
             self.now = new;
             self.strip.send(&colour(new, false))?;
         }
-        Ok(true)
+        if new == to && k >= 1.0 {
+            self.glide = None;
+        }
+        Ok(self.px.is_some() || self.glide.is_some())
     }
 }
 

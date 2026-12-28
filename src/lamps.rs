@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::{Error, Result};
 use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ use crate::nanoleaf::{self, Panels};
 const LIST: &str = "lamps.txt";
 pub const BEFORE: &str = "lamps-before.json";
 /// Seconds a new colour takes to come in.
-const FADE: f32 = 1.4;
+pub const FADE: f32 = 1.4;
 pub const MOST: usize = 80;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -88,6 +88,8 @@ pub struct Want {
     /// The cover's picture (`Art::px`), for lamps to show more than one colour of it.
     pub px: Option<Vec<Px>>,
     pub playing: bool,
+    /// Seconds the change takes while one song is mixed into the next.
+    pub over: Option<f32>,
     /// Percent of each lamp's own brightness.
     pub bright: u8,
     /// Do it even if nothing seems to have changed.
@@ -112,11 +114,20 @@ fn run(rx: Receiver<Want>) {
     // Strips on their way through the cover's colours.
     let mut drifts: Vec<Drift> = Vec::new();
     let mut last: Option<(Vec<String>, Option<Px>, Option<Vec<Px>>, u8)> = None;
+    // Panels that go on from a mix as usual once it's over.
+    let mut later: Option<(Instant, Vec<String>, Px, Option<Vec<Px>>, u8)> = None;
     loop {
-        let mut want = if drifts.iter().any(|d| d.moving) {
+        let mut want = if later.is_some() || drifts.iter().any(Drift::busy) {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(w) => w,
                 Err(RecvTimeoutError::Timeout) => {
+                    if let Some((_, ids, colour, px, bright)) = later.take_if(|l| l.0 <= Instant::now()) {
+                        for id in ids {
+                            if let Err(e) = show(&id, colour, px.as_deref(), bright, None, &mut before, &mut found) {
+                                crate::log(&format!("{id}: {e}"));
+                            }
+                        }
+                    }
                     drifts.retain_mut(|d| d.step().inspect_err(|e| crate::log(&format!("{}: {e}", d.id))).unwrap_or(false));
                     continue;
                 }
@@ -128,9 +139,12 @@ fn run(rx: Receiver<Want>) {
         };
         // Songs skipped meanwhile don't matter.
         while want.done.is_none() && let Ok(newer) = rx.try_recv() {
-            let again = want.again;
+            let (again, over, colour) = (want.again, want.over, want.colour);
             want = newer;
             want.again |= again;
+            if want.colour == colour {
+                want.over = want.over.or(over);
+            }
         }
         // Only paused, or going on.
         let is = (want.on.clone(), want.colour, want.px.clone(), want.bright);
@@ -139,6 +153,7 @@ fn run(rx: Receiver<Want>) {
             continue;
         }
         last = Some(is);
+        later = None;
         // Where each was, so it goes on from there.
         let angles: HashMap<String, f32> = drifts.drain(..).map(|d| (d.id, d.angle)).collect();
         let follow = |id: &String| want.colour.is_some() && want.on.contains(id);
@@ -153,16 +168,16 @@ fn run(rx: Receiver<Want>) {
         }
         if let Some(colour) = want.colour {
             for id in &want.on {
-                match show(id, colour, want.px.as_deref(), want.bright, &mut before, &mut found) {
+                match show(id, colour, want.px.as_deref(), want.bright, want.over, &mut before, &mut found) {
                     Ok(Some((strip, bright, now))) => {
-                        if let Some(px) = &want.px {
-                            drifts.push(Drift::new(id, strip, px, bright, now, angles.get(id).copied().unwrap_or(0.0), want.playing));
-                        }
+                        drifts.push(Drift::new(id, strip, want.px.clone(), colour, want.over, bright, now, angles.get(id).copied().unwrap_or(0.0), want.playing));
                     }
                     Ok(None) => {}
                     Err(e) => crate::log(&format!("{id}: {e}")),
                 }
             }
+            let panels: Vec<String> = want.on.iter().filter(|id| id.starts_with("nanoleaf.")).cloned().collect();
+            later = want.over.filter(|_| !panels.is_empty()).map(|secs| (Instant::now() + Duration::from_secs_f32(secs), panels, colour, want.px, want.bright));
         }
         if let Some(done) = want.done {
             let _ = done.send(());
@@ -180,7 +195,7 @@ fn keep(before: &Before) {
 
 /// Puts the colour on a lamp. A strip that's to go through the cover's colours comes back,
 /// with its brightness and the colour it has.
-fn show(id: &str, colour: Px, px: Option<&[Px]>, percent: u8, before: &mut Before, found: &mut Found) -> Result<Option<(Strip, u8, [u8; 3])>> {
+fn show(id: &str, colour: Px, px: Option<&[Px]>, percent: u8, over: Option<f32>, before: &mut Before, found: &mut Found) -> Result<Option<(Strip, u8, [u8; 3])>> {
     let mut remember = |state: Value| {
         if !before.contains_key(id) {
             before.insert(id.to_owned(), state);
@@ -200,6 +215,10 @@ fn show(id: &str, colour: Px, px: Option<&[Px]>, percent: u8, before: &mut Befor
         let bright = (bright as u32 * percent as u32 / 100).max(3) as u8;
         // 0x62: a colour only shown, as from here.
         let from = if matches!(now[3], 0x61 | 0x62) { [now[6], now[7], now[8]] } else { [0; 3] };
+        if over.is_some() {
+            // Slowly, by `Drift::step`.
+            return Ok(Some((strip, bright, from)));
+        }
         let to = led(colour, bright);
         strip.fade(from, to)?;
         return Ok(px.map(|_| (strip, bright, to)));
@@ -207,13 +226,13 @@ fn show(id: &str, colour: Px, px: Option<&[Px]>, percent: u8, before: &mut Befor
     if id.starts_with("nanoleaf.") {
         let panels = Panels::open(id, found)?;
         if let Some(now) = panels.state()? {
-            panels.show(colour, px, &remember(now), percent, FADE)?;
+            panels.show(colour, px, &remember(now), percent, FADE, over)?;
         }
         return Ok(None);
     }
     let home = Home::open()?;
     if let Some(now) = home.state(id)? {
-        home.show(id, colour, &remember(now), percent, FADE)?;
+        home.show(id, colour, &remember(now), percent, over.unwrap_or(FADE))?;
     }
     Ok(None)
 }

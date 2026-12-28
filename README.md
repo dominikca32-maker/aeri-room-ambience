@@ -2,10 +2,11 @@
 
 **English** · [Deutsch](README.de.md)
 
-**Your lamps take on the colours of the cover [Aeri](https://github.com/PhucDaizz/ytm-rs) is playing.** A small Windows program beside the clock; you choose which lamps follow.
+**Your lamps take on the colours of the cover [Aeri](https://github.com/grapedjuice/aeri) is playing.** A small Windows program beside the clock; you choose which lamps follow.
 
 - **Works with** colour lamps in [Home Assistant](https://www.home-assistant.io), Nanoleaf panels and Magic Home LED controllers. The last two need no Home Assistant.
 - **One colour or a gradient:** Nanoleaf panels each show another part of the cover, slowly turning. A Magic Home strip wanders through the cover's colours. Lamps in Home Assistant get the song's main colour.
+- **Goes along with Automix:** if your Aeri has it and announces its mixes, the lamps glide to the next song's colours over the length of the mix.
 - **Everything comes back:** when the music app closes, or you switch a lamp off in the menu, it gets its earlier colour, effect and brightness again, even after a crash.
 - **Lamps that are off stay off.**
 - **Warm instead of white:** white and grey covers become warm lamplight.

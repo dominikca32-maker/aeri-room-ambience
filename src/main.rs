@@ -88,23 +88,116 @@ struct App {
     /// Only there once a lamp follows, or one has to be given its colour back.
     lamps: Option<Sender<Want>>,
     art: art::Art,
+    /// The song the lamps show, and whether it came with a cover.
+    shown: (String, bool),
+    /// What Aeri last said is playing.
+    playing_song: Option<aeri::Song>,
+    mix: Option<Mixing>,
+    /// The song the last mix left, which Aeri may still name for a moment.
+    left: Option<String>,
+    timer: usize,
     song: bool,
     playing: bool,
+}
+
+/// The mix that's heard now: the lamps are on their way from this song to `App::shown`.
+struct Mixing {
+    left: (String, bool),
+    art: art::Art,
 }
 
 impl App {
     fn news(&mut self) {
         let mut now = aeri::NOW.lock().unwrap();
-        let new = now.new.take();
+        if let Some(new) = now.new.take() {
+            if self.left.as_ref() != Some(&new.id) {
+                self.left = None;
+            }
+            self.playing_song = Some(new);
+        }
         (self.song, self.playing) = (now.song, now.playing);
         drop(now);
-        if let Some(new) = new {
-            self.art = new.cover.map_or_else(art::idle, |c| art::process(&c));
-        }
-        self.light(false);
+        let over = self.follow_mix();
+        let new = self.settle();
+        self.light(new || over.is_some(), over.filter(|_| !new).flatten());
     }
 
-    fn light(&mut self, again: bool) {
+    fn colours(song: &aeri::Song) -> art::Art {
+        song.cover.as_ref().map_or_else(art::idle, |c| art::process(c))
+    }
+
+    /// Shows what Aeri says is playing, unless a mix into or out of it takes care of that.
+    fn settle(&mut self) -> bool {
+        let Some(song) = &self.playing_song else { return false };
+        // Aeri goes over to the next song before its mix is heard.
+        let coming = aeri::MIX.lock().unwrap().as_ref().is_some_and(|m| m.song.id == song.id && m.from == self.shown.0 && m.t() < m.len);
+        let is = (song.id.clone(), song.cover.is_some());
+        if self.mix.is_some() || coming || is == self.shown || self.left.as_ref() == Some(&song.id) {
+            return false;
+        }
+        (self.art, self.shown) = (Self::colours(song), is);
+        true
+    }
+
+    /// Starts, ends or calls off a mix when it's time, and asks to be woken for the next step.
+    /// `Some`: the lamps have to go somewhere else, in that many seconds if it's the mix.
+    fn follow_mix(&mut self) -> Option<Option<f32>> {
+        let plan = aeri::MIX.lock().unwrap().clone();
+        let Some(m) = &self.mix else {
+            let plan = plan.filter(|m| m.from == self.shown.0 && m.song.id != m.from && m.t() < m.len)?;
+            let t = plan.t();
+            if t < 0.0 {
+                self.wake_in(-t);
+                return None;
+            }
+            let art = std::mem::replace(&mut self.art, Self::colours(&plan.song));
+            let left = std::mem::replace(&mut self.shown, (plan.song.id, plan.song.cover.is_some()));
+            self.mix = Some(Mixing { left, art });
+            self.wake_in(plan.len - t);
+            log(&format!("mix: {:.1} s", plan.len - t));
+            return Some(Some((plan.len - t).max(lamps::FADE)));
+        };
+        let playing = self.playing_song.as_ref().map(|s| s.id.as_str()).unwrap_or_default();
+        let on = plan.as_ref().filter(|n| n.song.id == self.shown.0 && n.from == m.left.0 && [&m.left.0, &self.shown.0].iter().any(|id| *id == playing));
+        if let Some(rest) = on.map(|n| n.len - n.t()).filter(|r| *r > 0.0) {
+            self.wake_in(rest);
+            return None;
+        }
+        // The one after it is announced as soon as this one is over.
+        let after = plan.as_ref().is_some_and(|n| n.from == self.shown.0);
+        let back = on.is_none() && !after && playing == m.left.0;
+        let m = self.mix.take()?;
+        if back {
+            log("mix: called off");
+            (self.shown, self.art) = (m.left, m.art);
+            return Some(None);
+        }
+        self.left = (playing == m.left.0).then_some(m.left.0);
+        if after {
+            // For its start.
+            self.follow_mix();
+        }
+        None
+    }
+
+    fn wake_in(&mut self, secs: f32) {
+        // SAFETY: a timer without a window: `main`'s loop gets its message. The old one is gone
+        // before there's a new one.
+        unsafe {
+            let _ = KillTimer(None, self.timer);
+            self.timer = SetTimer(None, 0, (secs * 1000.0).ceil().clamp(10.0, 1e8) as u32, None);
+        }
+    }
+
+    fn woken(&mut self) {
+        // SAFETY: this thread's own timer.
+        let _ = unsafe { KillTimer(None, self.timer) };
+        self.timer = 0;
+        self.news();
+    }
+
+    /// Tells the lamps. `over`: how long a mix leaves them for it.
+    fn light(&mut self, again: bool, over: Option<f32>) {
         if self.lamps.is_none() && self.set.lamps.is_empty() {
             return;
         }
@@ -113,6 +206,7 @@ impl App {
             colour: (self.song && self.set.on).then_some(self.art.accent),
             px: self.set.gradient.then(|| self.art.px.clone()),
             playing: self.playing,
+            over,
             bright: self.set.brightness,
             again,
             done: None,
@@ -124,7 +218,7 @@ impl App {
     fn lights_back(&mut self) {
         if let Some(lamps) = self.lamps.take() {
             let (tx, rx) = channel();
-            let _ = lamps.send(Want { on: Vec::new(), colour: None, px: None, playing: false, bright: 100, again: true, done: Some(tx) });
+            let _ = lamps.send(Want { on: Vec::new(), colour: None, px: None, playing: false, over: None, bright: 100, again: true, done: Some(tx) });
             let _ = rx.recv_timeout(Duration::from_secs(4));
         }
     }
@@ -266,7 +360,7 @@ impl App {
             }
             _ => return,
         }
-        self.light(true);
+        self.light(true, None);
         self.set.save();
     }
 }
@@ -363,7 +457,7 @@ fn main() -> Result<()> {
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let main = CreateWindowExW(WS_EX_TOOLWINDOW, MAIN, NAME, WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
         let first = !Settings::exists();
-        let mut app = App { main, icon: icon(), set: Settings::load(), lamps: None, art: art::idle(), song: false, playing: false };
+        let mut app = App { main, icon: icon(), set: Settings::load(), lamps: None, art: art::idle(), shown: Default::default(), playing_song: None, mix: None, left: None, timer: 0, song: false, playing: false };
         app.tray(NIM_ADD, None);
         if first {
             app.set.save();
@@ -372,7 +466,7 @@ fn main() -> Result<()> {
         if beside(lamps::BEFORE).exists() {
             // Ended without giving the lamps back last time.
             app.lamps = Some(lamps::start());
-            app.light(true);
+            app.light(true, None);
         }
         aeri::start(main, MSG_AERI);
         let mut msg = MSG::default();
@@ -384,7 +478,8 @@ fn main() -> Result<()> {
             }
             match msg.message {
                 MSG_AERI => app.news(),
-                MSG_PAIRED => app.light(true),
+                WM_TIMER => app.woken(),
+                MSG_PAIRED => app.light(true, None),
                 MSG_SWITCH => app.choose(msg.wParam.0),
                 MSG_SEARCH => app.search(),
                 MSG_FOUND => app.found(msg.wParam.0, msg.lParam.0 != 0),

@@ -150,12 +150,14 @@ impl Panels {
         Ok(Some(now))
     }
 
-    /// The song's colour, or with `px` the cover's colours across the panels, slowly turning.
-    pub fn show(&self, colour: Px, px: Option<&[Px]>, was: &Value, percent: u8, seconds: f32) -> Result<()> {
+    /// The song's colour, or with `px` the cover's colours across the panels, slowly turning. With `over`
+    /// they go there once in that many seconds and stay.
+    pub fn show(&self, colour: Px, px: Option<&[Px]>, was: &Value, percent: u8, seconds: f32, over: Option<f32>) -> Result<()> {
         let bright = (was["brightness"]["value"].as_f64().unwrap_or(100.0) * percent as f64 / 100.0).round().max(1.0) as u8;
         // Before the colours, so those don't start glaring.
         self.put("/state", &json!({ "brightness": { "value": bright, "duration": seconds.round() as u8 } }))?;
-        let Some(px) = px else {
+        let plain = over.map(|_| vec![colour; crate::art::SIZE * crate::art::SIZE]);
+        let Some(px) = px.or(plain.as_deref()) else {
             let [h, s] = hs(colour);
             return self.put("/state", &json!({ "hue": { "value": h as u16 }, "sat": { "value": s as u16 } }));
         };
@@ -163,7 +165,7 @@ impl Panels {
         if panels.is_empty() {
             return Err(Error::other("no panels reported"));
         }
-        self.put("/effects", &json!({ "write": { "command": "display", "version": "1.0", "animType": "custom", "animData": steps(&panels, px), "loop": true, "palette": [] } }))
+        self.put("/effects", &json!({ "write": { "command": "display", "version": "1.0", "animType": "custom", "animData": steps(&panels, px, over), "loop": over.is_none(), "palette": [] } }))
     }
 
     pub fn give_back(&self, was: &Value) -> Result<()> {
@@ -200,15 +202,16 @@ fn panels(layout: &Value) -> Vec<(u64, f32, f32)> {
     all.iter().map(|&(id, x, y)| (id, 0.5 + (x - (x0 + x1) / 2.0) / size, 0.5 - (y - (y0 + y1) / 2.0) / size)).collect()
 }
 
-fn steps(panels: &[(u64, f32, f32)], px: &[Px]) -> String {
+fn steps(panels: &[(u64, f32, f32)], px: &[Px], over: Option<f32>) -> String {
+    let count = if over.is_some() { 1 } else { STEPS };
     let mut out = panels.len().to_string();
     for &(id, x, y) in panels {
-        out += &format!(" {id} {STEPS}");
-        for step in 0..STEPS {
+        out += &format!(" {id} {count}");
+        for step in 0..count {
             let (s, c) = (step as f32 / STEPS as f32 * std::f32::consts::TAU).sin_cos();
             let (dx, dy) = ((x - 0.5) * 0.8, (y - 0.5) * 0.8);
             let [r, g, b] = spot(px, 0.5 + dx * c - dy * s, 0.5 + dx * s + dy * c, 255);
-            out += &format!(" {r} {g} {b} 0 {}", (if step == 0 { 1.5 } else { STEP_SECS } * 10.0) as u32);
+            out += &format!(" {r} {g} {b} 0 {}", (over.unwrap_or(if step == 0 { 1.5 } else { STEP_SECS }) * 10.0) as u32);
         }
     }
     out
@@ -225,7 +228,7 @@ mod tests {
         assert_eq!(p, [(7, 0.0, 0.5), (9, 1.0, 0.5)]);
         // Red on the left, blue on the right.
         let px: Vec<Px> = (0..64 * 64).map(|i| if i % 64 < 32 { [0.8, 0.1, 0.1] } else { [0.1, 0.1, 0.8] }).collect();
-        let text = steps(&p, &px);
+        let text = steps(&p, &px, None);
         let v: Vec<u32> = text.split(' ').map(|n| n.parse().unwrap()).collect();
         assert_eq!(v.len(), 1 + 2 * (2 + STEPS * 5));
         assert_eq!((v[0], v[1], v[2] as usize), (2, 7, STEPS));
