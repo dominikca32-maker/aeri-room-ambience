@@ -2,20 +2,26 @@
 
 **English** · [Deutsch](README.de.md)
 
-**Your lamps take on the colours of the cover [Aeri](https://github.com/grapedjuice/aeri) is playing.** A small Windows program beside the clock; you choose which lamps follow.
+**Your lamps take on the colours of the cover [Aeri](https://github.com/grapedjuice/aeri) is playing.** Aeri is a YouTube Music app. This is a small Windows program beside the clock, and you choose which lamps follow.
+
+![Drawing of a room: wall panels, a light strip and a floor lamp glide from red to turquoise as the song changes](docs/lamps.gif)
+
+<sub>A drawing, not a photo. The colours are what the program sent to simulated lamps.</sub>
 
 - **Works with** colour lamps in [Home Assistant](https://www.home-assistant.io), Nanoleaf panels and Magic Home LED controllers. The last two need no Home Assistant.
 - **One colour or a gradient:** Nanoleaf panels each show another part of the cover, slowly turning. A Magic Home strip wanders through the cover's colours. Lamps in Home Assistant get the song's main colour.
-- **Goes along with Automix:** if your Aeri has it and announces its mixes, the lamps glide to the next song's colours over the length of the mix.
+- **Goes along with Automix:** with a version of Aeri that mixes songs (Automix) and announces it, the lamps glide to the next song's colours over the length of the mix.
 - **Everything comes back:** when the music app closes, or you switch a lamp off in the menu, it gets its earlier colour, effect and brightness again, even after a crash.
 - **Lamps that are off stay off.**
 - **Warm instead of white:** white and grey covers become warm lamplight.
 - **Brightness** in steps, in percent of what each lamp had.
 
+![The menu beside the clock, with the lamps to choose from](docs/menu.png)
+
 ## Start
 
 1. Download `aeri-room-ambience.exe` from [Releases](https://github.com/dominikca32-maker/aeri-room-ambience/releases) into a folder of its own. There is no installer. The exe is not signed, so Windows may warn about it the first time.
-2. In Aeri, open the settings, **Connections**, and switch on **Stream Deck**. The song and cover come from there.
+2. In Aeri, open the settings, **Connections**, and switch on **Stream Deck**. The song and cover come from there; you don't need a Stream Deck.
 3. Start it and click the lamp symbol beside the clock.
 4. **With Home Assistant:** choose **Connect Home Assistant** and enter its address and a long-lived access token (in Home Assistant: your name at the bottom left, **Security**).
 5. Choose **Find lamps**, then tick the ones you want under **Lamps**.

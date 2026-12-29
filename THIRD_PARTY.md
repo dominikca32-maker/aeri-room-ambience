@@ -1,6 +1,6 @@
 # Sources
 
-- **Aeri** (https://github.com/PhucDaizz/ytm-rs), GPL-3.0: how the colours are taken from a cover (`src/art.rs`).
+- **Aeri** (https://github.com/grapedjuice/aeri), GPL-3.0: how the colours are taken from a cover (`src/art.rs`).
 - **Rust crates** `windows` (Microsoft), `serde`, `serde_json` and what they build on (`itoa`, `memchr`, `zmij` and others, see `Cargo.lock`), used under the MIT license below.
 
 ## MIT License
