@@ -10,7 +10,7 @@
 
 - **Geht mit** Farblampen in [Home Assistant](https://www.home-assistant.io), Nanoleaf-Panels und Magic-Home-LED-Controllern. Die letzten beiden brauchen kein Home Assistant.
 - **Eine Farbe oder ein Verlauf:** Bei Nanoleaf zeigt jedes Panel eine andere Stelle des Covers, langsam drehend. Ein Magic-Home-Streifen wandert durch die Farben des Covers. Lampen in Home Assistant bekommen die Hauptfarbe des Lieds.
-- **Geht mit Automix mit:** Mit einer Aeri-Version, die Lieder mischt (Automix) und das ankündigt, gleiten die Lampen über die Länge des Übergangs zu den Farben des nächsten Lieds.
+- **Geht mit Automix mit:** Mit [Aeri Automix](https://github.com/dominikca32-maker/aeri-automix) gleiten die Lampen über die Länge des Übergangs zu den Farben des nächsten Lieds.
 - **Alles kommt zurück:** Schließt du Aeri oder schaltest eine Lampe im Menü ab, bekommt sie ihre vorherige Farbe, ihren Effekt und ihre Helligkeit wieder, auch nach einem Absturz.
 - **Ausgeschaltete Lampen bleiben aus.**
 - **Warm statt weiß:** Weiße und graue Cover werden zu warmem Lampenlicht.
@@ -47,7 +47,7 @@ Für ein Stream Deck oder eine Verknüpfung: `aeri-room-ambience.exe --switch <w
 
 ## Auch der Desktop?
 
-[Aeri Wallpaper](https://github.com/dominikca32-maker/aeri-wallpaper) zeigt dieselben Farben als Windows-Hintergrund. Beide Programme laufen auch einzeln.
+[Aeri Wallpaper](https://github.com/dominikca32-maker/aeri-wallpaper) zeigt dieselben Farben als Windows-Hintergrund. Beide Programme laufen auch einzeln. [Alles in einem Download](https://github.com/dominikca32-maker/aeri-all-in-one), mit einer Aeri-Version, die Lieder wie ein DJ mischt.
 
 ## Lizenz
 
